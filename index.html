@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>시골버스 경영 시뮬레이터</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Malgun Gothic', sans-serif; user-select: none; }
+  body { background: #1e2720; color: #fff; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  header { background: #141c16; padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #3a523d; font-size: 13px; }
+  .money { color: #ffd3b6; font-size: 15px; font-weight: bold; }
+  #map-container { flex: 1; position: relative; background: #f8f9fa; overflow: hidden; touch-action: none; }
+  canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  #top-bar { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+  #event-banner { background: rgba(20, 28, 22, 0.9); padding: 6px 12px; border-radius: 16px; font-size: 12px; color: #a8e6cf; border: 1px solid #4a6b4d; align-self: center; text-align: center; max-width: 95%; }
+  .map-tools { display: flex; gap: 5px; justify-content: center; pointer-events: auto; flex-wrap: wrap; }
+  .tool-btn { background: rgba(30, 43, 32, 0.92); color: #fff; border: 1px solid #689f38; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; }
+  .tool-btn.active { background: #689f38; box-shadow: 0 0 8px rgba(104,159,56,0.8); }
+  #panel { background: #141c16; padding: 10px; border-top: 2px solid #3a523d; display: flex; flex-direction: column; gap: 8px; }
+  .tabs { display: flex; gap: 5px; }
+  .tab-btn { flex: 1; padding: 7px; background: #263628; border: none; color: #bbb; border-radius: 5px; font-weight: bold; cursor: pointer; font-size: 12px; }
+  .tab-btn.active { background: #558b2f; color: #fff; }
+  .tab-content { display: none; height: 155px; overflow-y: auto; background: #1e2b20; padding: 8px; border-radius: 6px; }
+  .tab-content.active { display: block; }
+  .item-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #2e4231; font-size: 12px; gap: 6px; }
+  .item-row:last-child { border-bottom: none; }
+  button.action-btn { background: #ff7043; border: none; padding: 5px 9px; border-radius: 4px; color: #fff; font-weight: bold; cursor: pointer; font-size: 11px; white-space: nowrap; }
+  button.action-btn.blue { background: #29b6f6; }
+  button.action-btn.red { background: #e53935; }
+  .speed-btns { display: flex; gap: 3px; }
+  .speed-btn { background: #333; border: none; color: #fff; padding: 3px 6px; border-radius: 4px; font-size: 11px; cursor: pointer; }
+  .speed-btn.active { background: #ffca28; color: #000; font-weight: bold; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div style="font-weight:bold; font-size:14px;">🌾 시골여객 운수</div>
+    <div id="time-display" style="font-size:11px; color:#ccc;">1일차 06:00</div>
+  </div>
+  <div class="speed-btns">
+    <button class="speed-btn active" onclick="setSpeed(1, this)">1x</button>
+    <button class="speed-btn" onclick="setSpeed(3, this)">3x</button>
+    <button class="speed-btn" onclick="setSpeed(0, this)">정지</button>
+  </div>
+  <div style="text-align:right;">
+    <div class="money" id="money-display">20,000만원</div>
+    <div style="font-size:11px; color:#a8e6cf;">보유 버스: <span id="bus-count">1</span>대</div>
+  </div>
+</header>
+
+<div id="map-container">
+  <div id="top-bar">
+    <div id="event-banner">지도 도로망을 분석 중입니다...</div>
+    <div class="map-tools">
+      <button class="tool-btn active" id="mode-view" onclick="setMode('view')">👀 보기/드래그</button>
+      <button class="tool-btn" id="mode-add" onclick="setMode('add')">➕ 정류장 추가</button>
+      <button class="tool-btn" id="mode-move" onclick="setMode('move')">✋ 위치 조정</button>
+    </div>
+  </div>
+  <canvas id="gameCanvas"></canvas>
+</div>
+
+<div id="panel">
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab('tab-stops', this)">정류장 관리</button>
+    <button class="tab-btn" onclick="switchTab('tab-buses', this)">배차간격/차량</button>
+    <button class="tab-btn" onclick="switchTab('tab-garage', this)">차고지 구매</button>
+  </div>
+  <div id="tab-stops" class="tab-content active"></div>
+  <div id="tab-buses" class="tab-content"></div>
+  <div id="tab-garage" class="tab-content">
+    <div class="item-row">
+      <div><strong>🚐 구형 소형 마을버스 (15인승)</strong><br><span style="color:#aaa; font-size:11px;">유지비 10만/일 | 고장 10% · 폐차 2%</span></div>
+      <button class="action-btn" onclick="buyBus('old', 4000, 15, 1.0)">4,000만원</button>
+    </div>
+    <div class="item-row">
+      <div><strong>🚌 신형 소형 마을버스 (18인승)</strong><br><span style="color:#aaa; font-size:11px;">유지비 5만/일 | 고장 5% · 폐차 1%</span></div>
+      <button class="action-btn" onclick="buyBus('new', 10000, 18, 1.25)">1억 (10,000만)</button>
+    </div>
+    <div style="margin-top:10px; text-align:right;">
+      <button class="action-btn red" onclick="resetGame()">데이터 초기화</button>
+    </div>
+  </div>
+</div>
+<script>
+const MAP_SRC = 'map.png';
+const GRID_W = 140, GRID_H = 200;
+let mapImg = new Image(), mapLoaded = false, roadGrid = [];
+
+let state = {
+  money: 20000, // 초기 자금 2억 (20,000만원)
+  day: 1, hour: 6, minute: 0,
+  dispatchInterval: 30, // 배차간격(분)
+  lastDispatchTotalMin: 360,
+  stops: [
+    { id: 101, name: '중앙읍내터미널', x: 0.585, y: 0.435, waiting: 15 },
+    { id: 102, name: '강변삼거리', x: 0.555, y: 0.535, waiting: 6 },
+    { id: 103, name: '남부면소재지', x: 0.580, y: 0.655, waiting: 8 }
+  ],
+  buses: [
+    { id: 1, type: 'old', name: '1호차(구형)', cap: 15, speed: 1.0, segIdx: 0, pathProgress: 0, dir: 1, passengers: 0, status: 'running' }
+  ]
+};
+
+let routeSegments = [], currentMode = 'view', draggingStopIdx = -1, gameSpeed = 1;
+let view = { scale: 1, offsetX: 0, offsetY: 0, isDragging: false, lastX: 0, lastY: 0 };
+const canvas = document.getElementById('gameCanvas'), ctx = canvas.getContext('2d');
+
+mapImg.onload = function() {
+  extractRoadNetwork();
+  mapLoaded = true;
+  loadGame();
+  rebuildFullRoute(false);
+  renderUI();
+  showBanner('✅ 도로망 인식 완료! 배차간격 조정 및 정류장 편집이 가능합니다.');
+};
+mapImg.onerror = () => showBanner('⚠️ map.png 파일을 같은 폴더에 올려주세요.');
+mapImg.src = MAP_SRC;
+
+function extractRoadNetwork() {
+  const off = document.createElement('canvas');
+  off.width = GRID_W; off.height = GRID_H;
+  const octx = off.getContext('2d');
+  octx.drawImage(mapImg, 0, 0, GRID_W, GRID_H);
+  const d = octx.getImageData(0, 0, GRID_W, GRID_H).data;
+  roadGrid = Array.from({ length: GRID_H }, () => Array(GRID_W).fill(0));
+  for (let y = 0; y < GRID_H; y++) {
+    for (let x = 0; x < GRID_W; x++) {
+      const i = (y * GRID_W + x) * 4;
+      if (d[i + 3] < 128) continue;
+      const maxC = Math.max(d[i], d[i+1], d[i+2]), minC = Math.min(d[i], d[i+1], d[i+2]);
+      if ((maxC - minC) < 28 && maxC >= 135 && maxC <= 242) roadGrid[y][x] = 1;
+    }
+  }
+}
+
+function snapToNearestRoad(nx, ny) {
+  let gx = Math.max(0, Math.min(GRID_W - 1, Math.round(nx * GRID_W)));
+  let gy = Math.max(0, Math.min(GRID_H - 1, Math.round(ny * GRID_H)));
+  if (roadGrid[gy] && roadGrid[gy][gx] === 1) return { x: gx / GRID_W, y: gy / GRID_H, gx, gy };
+  let bestD = Infinity, bestP = { gx, gy };
+  for (let r = 1; r <= 15; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const tx = gx + dx, ty = gy + dy;
+        if (tx >= 0 && tx < GRID_W && ty >= 0 && ty < GRID_H && roadGrid[ty][tx] === 1) {
+          const dist = dx * dx + dy * dy;
+          if (dist < bestD) { bestD = dist; bestP = { gx: tx, gy: ty }; }
+        }
+      }
+    }
+    if (bestD < Infinity) break;
+  }
+  return { x: bestP.gx / GRID_W, y: bestP.gy / GRID_H, gx: bestP.gx, gy: bestP.gy };
+}
+
+function findRoadPath(s1, s2) {
+  const start = snapToNearestRoad(s1.x, s1.y), goal = snapToNearestRoad(s2.x, s2.y);
+  const open = [{ x: start.gx, y: start.gy, g: 0, f: 0, parent: null }];
+  const closed = Array.from({ length: GRID_H }, () => Array(GRID_W).fill(false));
+  const dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+  while (open.length > 0) {
+    open.sort((a, b) => a.f - b.f);
+    const c = open.shift();
+    if (c.x === goal.gx && c.y === goal.gy) {
+      const path = [];
+      let p = c;
+      while (p) { path.unshift({ x: (p.x + 0.5) / GRID_W, y: (p.y + 0.5) / GRID_H }); p = p.parent; }
+      return path;
+    }
+    if (closed[c.y][c.x]) continue;
+    closed[c.y][c.x] = true;
+    for (const [dx, dy] of dirs) {
+      const nx = c.x + dx, ny = c.y + dy;
+      if (nx < 0 || nx >= GRID_W || ny < 0 || ny >= GRID_H || closed[ny][nx]) continue;
+      const step = (dx !== 0 && dy !== 0 ? 1.414 : 1) * (roadGrid[ny][nx] === 1 ? 1 : 25);
+      const g = c.g + step;
+      open.push({ x: nx, y: ny, g, f: g + Math.hypot(goal.gx - nx, goal.gy - ny), parent: c });
+    }
+  }
+  return [{ x: s1.x, y: s1.y }, { x: s2.x, y: s2.y }];
+}
+function sortStopsByRoadOrder(newStop) {
+  if (state.stops.length < 2) { state.stops.push(newStop); return; }
+  let bestIdx = state.stops.length, minDetour = Infinity;
+  const dFirst = findRoadPath(newStop, state.stops[0]).length;
+  const dLast = findRoadPath(state.stops[state.stops.length - 1], newStop).length;
+  if (dFirst < minDetour) { minDetour = dFirst; bestIdx = 0; }
+  if (dLast < minDetour) { minDetour = dLast; bestIdx = state.stops.length; }
+  for (let i = 0; i < state.stops.length - 1; i++) {
+    const orig = routeSegments[i] ? routeSegments[i].length : findRoadPath(state.stops[i], state.stops[i+1]).length;
+    const detour = (findRoadPath(state.stops[i], newStop).length + findRoadPath(newStop, state.stops[i+1]).length) - orig;
+    if (detour <= minDetour + 2) { minDetour = detour; bestIdx = i + 1; }
+  }
+  state.stops.splice(bestIdx, 0, newStop);
+}
+
+function rebuildFullRoute(reSortAll = false) {
+  if (reSortAll && state.stops.length >= 3) {
+    const ordered = [state.stops[0]], rem = state.stops.slice(1);
+    while (rem.length > 0) {
+      const last = ordered[ordered.length - 1];
+      let bIdx = 0, bLen = Infinity;
+      rem.forEach((cand, idx) => { const l = findRoadPath(last, cand).length; if (l < bLen) { bLen = l; bIdx = idx; } });
+      ordered.push(rem.splice(bIdx, 1)[0]);
+    }
+    state.stops = ordered;
+  }
+  routeSegments = [];
+  for (let i = 0; i < state.stops.length - 1; i++) routeSegments.push(findRoadPath(state.stops[i], state.stops[i + 1]));
+  state.buses.forEach(b => {
+    if (b.segIdx >= routeSegments.length) { b.segIdx = Math.max(0, routeSegments.length - 1); b.pathProgress = 0; b.dir = -1; }
+  });
+  saveGame(); renderUI();
+}
+
+function renameStop(idx) {
+  const n = prompt('새 정류장 이름:', state.stops[idx].name);
+  if (n && n.trim()) { state.stops[idx].name = n.trim(); saveGame(); renderUI(); }
+}
+
+function deleteStop(idx) {
+  if (state.stops.length <= 2) return alert('최소 2개 정류장은 필요합니다.');
+  state.stops.splice(idx, 1);
+  rebuildFullRoute(false);
+  showBanner('🗑️ 정류장이 삭제되었습니다.');
+}
+
+function getMapDrawRect() {
+  const cw = canvas.width, ch = canvas.height, ir = mapImg.width / mapImg.height, cr = cw / ch;
+  let dw = cr > ir ? ch * 0.96 * ir : cw * 0.96;
+  let dh = cr > ir ? ch * 0.96 : (cw * 0.96) / ir;
+  return { x: (cw - dw) / 2 + view.offsetX, y: (ch - dh) / 2 + view.offsetY, w: dw * view.scale, h: dh * view.scale };
+}
+
+function screenToMapNorm(sx, sy) { const r = getMapDrawRect(); return { x: (sx - r.x) / r.w, y: (sy - r.y) / r.h }; }
+
+canvas.addEventListener('pointerdown', (e) => {
+  const r = canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, norm = screenToMapNorm(sx, sy);
+  if (currentMode === 'add') {
+    if (norm.x < 0 || norm.x > 1 || norm.y < 0 || norm.y > 1) return;
+    const snap = snapToNearestRoad(norm.x, norm.y);
+    const name = prompt('정류장 이름:', `${state.stops.length + 1}번 마을정류장`);
+    if (!name) return;
+    sortStopsByRoadOrder({ id: Date.now(), name: name.trim(), x: snap.x, y: snap.y, waiting: 5 });
+    rebuildFullRoute(false); setMode('view');
+    showBanner(`🚏 [${name.trim()}] 길 순서대로 추가 완료!`);
+    return;
+  }
+  if (currentMode === 'move') {
+    let minD = 0.04; draggingStopIdx = -1;
+    state.stops.forEach((s, idx) => { const d = Math.hypot(s.x - norm.x, s.y - norm.y); if (d < minD) { minD = d; draggingStopIdx = idx; } });
+    if (draggingStopIdx !== -1) return;
+  }
+  view.isDragging = true; view.lastX = sx; view.lastY = sy;
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const r = canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+  if (currentMode === 'move' && draggingStopIdx !== -1) {
+    const snap = snapToNearestRoad(screenToMapNorm(sx, sy).x, screenToMapNorm(sx, sy).y);
+    state.stops[draggingStopIdx].x = snap.x; state.stops[draggingStopIdx].y = snap.y; return;
+  }
+  if (view.isDragging) { view.offsetX += sx - view.lastX; view.offsetY += sy - view.lastY; view.lastX = sx; view.lastY = sy; }
+});
+
+canvas.addEventListener('pointerup', () => {
+  if (draggingStopIdx !== -1) { draggingStopIdx = -1; rebuildFullRoute(true); showBanner('📍 정류장 위치 조정 완료'); }
+  view.isDragging = false;
+});
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  view.scale = Math.max(0.7, Math.min(4.0, view.scale * (e.deltaY < 0 ? 1.15 : 0.87)));
+}, { passive: false });
+
+function setMode(m) {
+  currentMode = m;
+  document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('mode-' + m).classList.add('active');
+}
+
+function saveGame() { localStorage.setItem('ruralBusSave_v3', JSON.stringify(state)); }
+function loadGame() { const s = localStorage.getItem('ruralBusSave_v3'); if (s) state = JSON.parse(s); }
+function resetGame() { if (confirm('초기화하시겠습니까?')) { localStorage.removeItem('ruralBusSave_v3'); location.reload(); } }
+function setSpeed(spd, btn) { gameSpeed = spd; document.querySelectorAll('.speed-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active'); }
+function switchTab(id, btn) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+  btn.classList.add('active'); document.getElementById(id).classList.add('active'); renderUI();
+}
+function showBanner(msg) { document.getElementById('event-banner').innerText = msg; }
+
+function changeInterval(delta) {
+  state.dispatchInterval = Math.max(10, Math.min(120, state.dispatchInterval + delta));
+  saveGame(); renderUI();
+}
+
+function buyBus(type, cost, cap, speed) {
+  if (state.money < cost) return alert('자금이 부족합니다!');
+  state.money -= cost;
+  const id = state.buses.length ? Math.max(...state.buses.map(b => b.id)) + 1 : 1;
+  const label = type === 'new' ? '신형' : '구형';
+  state.buses.push({ id, type, name: `${id}호차(${label})`, cap, speed, segIdx: 0, pathProgress: 0, dir: 1, passengers: 0, status: 'waiting' });
+  showBanner(`🎉 ${id}호차(${label}) 출고 완료! 배차간격에 맞춰 출발합니다.`);
+  saveGame(); renderUI();
+}
+function renderUI() {
+  const isMarket = (state.day % 5 === 0);
+  document.getElementById('time-display').innerText = `${state.day}일차 ${String(state.hour).padStart(2,'0')}:${String(Math.floor(state.minute)).padStart(2,'0')} ${isMarket ? '🎪[장날]' : ''}`;
+  document.getElementById('money-display').innerText = `${Math.floor(state.money).toLocaleString()}만원`;
+  document.getElementById('bus-count').innerText = state.buses.length;
+
+  let stopHtml = `<div style="font-size:11px; color:#aed581; margin-bottom:4px;">🔄 시점 → 경유지 → 종점 후 <strong>역순 회차</strong></div>`;
+  state.stops.forEach((s, i) => {
+    const tag = i === 0 ? '[시점]' : (i === state.stops.length - 1 ? '[종점]' : `[${i+1}]`);
+    stopHtml += `<div class="item-row"><div><strong>${tag} ${s.name}</strong> <span style="color:#ffd3b6;">(${s.waiting}명)</span></div>
+      <div style="display:flex; gap:4px;"><button class="action-btn blue" onclick="renameStop(${i})">이름</button><button class="action-btn red" onclick="deleteStop(${i})">삭제</button></div></div>`;
+  });
+  document.getElementById('tab-stops').innerHTML = stopHtml;
+
+  let busHtml = `<div class="item-row" style="background:#263628; padding:6px; border-radius:4px; margin-bottom:6px;">
+    <span>⏱️ <strong>배차간격: ${state.dispatchInterval}분</strong></span>
+    <div style="display:flex; gap:4px;"><button class="action-btn blue" onclick="changeInterval(-5)">-5분</button><button class="action-btn blue" onclick="changeInterval(5)">+5분</button></div>
+  </div>`;
+  state.buses.forEach(b => {
+    const st = b.status === 'broken' ? '🔧고장수리중(운휴)' : b.status === 'waiting' ? '🅿️차고지 대기' : (b.dir === 1 ? '운행중(정순)➡️' : '운행중(역순)⬅️');
+    busHtml += `<div class="item-row"><div><strong>🚌 ${b.name}</strong><br><span style="color:#aaa; font-size:11px;">${st}</span></div>
+      <div style="color:#a8e6cf; font-weight:bold;">${b.passengers}/${b.cap}명</div></div>`;
+  });
+  document.getElementById('tab-buses').innerHTML = busHtml;
+}
+
+function dailyInspectionAndSettlement() {
+  let maint = 0, logs = [];
+  for (let i = state.buses.length - 1; i >= 0; i--) {
+    const b = state.buses[i];
+    if (b.status === 'broken') b.status = 'waiting'; // 전날 고장 수리 완료
+    maint += (b.type === 'new' ? 5 : 10); // 신차 5만, 구형 10만
+
+    const roll = Math.random() * 100;
+    const scrapRate = (b.type === 'new' ? 1 : 2);
+    const breakRate = (b.type === 'new' ? 5 : 10);
+
+    if (roll < scrapRate) {
+      logs.push(`💥 ${b.name} 사고로 폐차됨`);
+      state.buses.splice(i, 1);
+    } else if (roll < scrapRate + breakRate) {
+      b.status = 'broken'; b.passengers = 0;
+      state.money -= 300; // 수리비 300만원
+      logs.push(`🔧 ${b.name} 고장(수리비 300만/금일운휴)`);
+    }
+  }
+  state.money -= maint;
+  const alertMsg = logs.length > 0 ? ` | ⚠️ ${logs.join(', ')}` : ' | 이상 없음';
+  showBanner(`🌙 24시 점검 및 정산: 유지비 ${maint}만원 차감${alertMsg}`);
+}
+
+function update(dt) {
+  if (!mapLoaded || gameSpeed === 0) return;
+  const simDt = dt * gameSpeed;
+  state.minute += simDt * 12;
+  if (state.minute >= 60) {
+    state.minute -= 60; state.hour++;
+    if (state.hour >= 5) {
+      const isMarket = (state.day % 5 === 0);
+      state.stops.forEach((s, i) => {
+        let add = Math.floor(Math.random() * 4) + 1;
+        if (i === 0 && isMarket) add *= 3;
+        s.waiting = Math.min(60, s.waiting + add);
+      });
+    }
+    if (state.hour >= 24) { state.hour = 0; state.day++; dailyInspectionAndSettlement(); }
+    saveGame();
+  }
+
+  // 배차간격에 맞춰 차고지 대기 차량 출발
+  const totalMin = state.day * 1440 + state.hour * 60 + state.minute;
+  if (state.hour >= 5 && totalMin - state.lastDispatchTotalMin >= state.dispatchInterval) {
+    const waitingBus = state.buses.find(b => b.status === 'waiting');
+    if (waitingBus) {
+      waitingBus.status = 'running'; waitingBus.segIdx = 0; waitingBus.pathProgress = 0; waitingBus.dir = 1;
+      handleStopArrival(waitingBus, 0);
+      state.lastDispatchTotalMin = totalMin;
+    }
+  }
+
+  if (routeSegments.length === 0) return;
+  state.buses.forEach(bus => {
+    if (bus.status !== 'running') return;
+    if (state.hour >= 0 && state.hour < 5) { bus.passengers = 0; bus.status = 'waiting'; return; }
+    const seg = routeSegments[bus.segIdx];
+    if (!seg || seg.length < 2) return;
+    bus.pathProgress += (bus.speed * 14) * simDt * bus.dir;
+
+    if (bus.dir === 1 && bus.pathProgress >= seg.length - 1) {
+      const nextStop = bus.segIdx + 1;
+      handleStopArrival(bus, nextStop);
+      if (nextStop >= state.stops.length - 1) { bus.dir = -1; bus.pathProgress = seg.length - 1; }
+      else { bus.segIdx++; bus.pathProgress = 0; }
+    } else if (bus.dir === -1 && bus.pathProgress <= 0) {
+      const prevStop = bus.segIdx;
+      handleStopArrival(bus, prevStop);
+      if (prevStop <= 0) { bus.status = 'waiting'; bus.pathProgress = 0; } // 시점 복귀 후 배차 대기
+      else { bus.segIdx--; bus.pathProgress = routeSegments[bus.segIdx].length - 1; }
+    }
+  });
+}
+
+function handleStopArrival(bus, stopIdx) {
+  const stop = state.stops[stopIdx];
+  if (!stop) return;
+  const isTerm = (stopIdx === 0 || stopIdx === state.stops.length - 1);
+  bus.passengers -= isTerm ? bus.passengers : Math.ceil(bus.passengers * 0.5);
+  const boarding = Math.min(bus.cap - bus.passengers, stop.waiting);
+  stop.waiting -= boarding; bus.passengers += boarding;
+  if (boarding > 0) state.money += boarding * (bus.type === 'new' ? 0.18 : 0.15);
+}
+
+function draw() {
+  canvas.width = canvas.parentElement.clientWidth; canvas.height = canvas.parentElement.clientHeight;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!mapLoaded) return;
+  const r = getMapDrawRect();
+  ctx.drawImage(mapImg, r.x, r.y, r.w, r.h);
+
+  if (routeSegments.length > 0) {
+    ctx.strokeStyle = 'rgba(255, 87, 34, 0.85)'; ctx.lineWidth = Math.max(3, 4 * view.scale);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath();
+    routeSegments.forEach((seg, sI) => seg.forEach((pt, pI) => {
+      const px = r.x + pt.x * r.w, py = r.y + pt.y * r.h;
+      if (sI === 0 && pI === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }));
+    ctx.stroke();
+  }
+
+  state.stops.forEach((s, i) => {
+    const sx = r.x + s.x * r.w, sy = r.y + s.y * r.h, isEnd = (i === 0 || i === state.stops.length - 1);
+    ctx.fillStyle = isEnd ? '#e53935' : '#ffca28';
+    ctx.beginPath(); ctx.arc(sx, sy, isEnd ? 8 : 6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.stroke();
+    const lbl = `${i + 1}.${s.name} (${s.waiting})`;
+    ctx.font = 'bold 11px Malgun Gothic'; const tw = ctx.measureText(lbl).width;
+    ctx.fillStyle = 'rgba(0,0,0,0.72)'; ctx.fillRect(sx - tw / 2 - 4, sy - 24, tw + 8, 15);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(lbl, sx, sy - 13);
+  });
+
+  if (state.hour >= 5 && routeSegments.length > 0) {
+    state.buses.forEach(b => {
+      if (b.status !== 'running') return;
+      const seg = routeSegments[b.segIdx]; if (!seg || !seg.length) return;
+      const i1 = Math.max(0, Math.min(seg.length - 1, Math.floor(b.pathProgress)));
+      const i2 = Math.max(0, Math.min(seg.length - 1, i1 + (b.dir === 1 ? 1 : -1)));
+      const frac = Math.abs(b.pathProgress - Math.floor(b.pathProgress));
+      const p1 = seg[i1], p2 = seg[i2];
+      const bx = r.x + (p1.x + (p2.x - p1.x) * frac) * r.w, by = r.y + (p1.y + (p2.y - p1.y) * frac) * r.h;
+      ctx.save(); ctx.translate(bx, by); ctx.rotate(Math.atan2((p2.y - p1.y) * r.h, (p2.x - p1.x) * r.w));
+      ctx.fillStyle = b.type === 'new' ? '#00e676' : '#29b6f6'; ctx.fillRect(-11, -6, 22, 12);
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.strokeRect(-11, -6, 22, 12);
+      ctx.fillStyle = '#fff'; ctx.fillRect(6, -4, 3, 8); ctx.restore();
+      ctx.fillStyle = '#ffeb3b'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(`${b.passengers}/${b.cap}`, bx, by - 10);
+    });
+  }
+}
+
+let lastT = performance.now();
+function loop(now) {
+  const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+  update(dt); draw();
+  if (Math.floor(now / 500) !== Math.floor((now - dt * 1000) / 500)) renderUI();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
